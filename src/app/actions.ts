@@ -1,0 +1,177 @@
+'use server';
+
+import { redirect } from 'next/navigation';
+import { cookies } from 'next/headers';
+import { revalidatePath } from 'next/cache';
+import { z } from 'zod';
+import { createClient } from '@/lib/supabase/server';
+import { authCookieOptions } from '@/lib/supabase/cookie-options';
+import { rememberActivePortal, clearActivePortal } from '@/lib/active-session';
+import { siteUrl, supabaseConfigured, googleAuthConfigured, safeNext, isTenantDestination, portalLoginHref } from '@/lib/config';
+import { emailSchema,passwordSchema,workspaceSchema,propertySchema } from '@/lib/validation';
+import { requireUser, requireWorkspace } from '@/lib/workspace';
+import { parseCentavos } from '@/lib/format';
+
+export type ActionState = { error?: string; success?: string; invitationUrl?: string };
+const missing = {error:'Supabase is not configured. Follow the setup in README.md, or explore the demo.'};
+const input = (form:FormData,key:string) => String(form.get(key)??'');
+async function rememberInvitation(next:string) {
+  const store=await cookies();
+  if(isTenantDestination(next)) store.set('rentping-invite-next',next,{...authCookieOptions(siteUrl(),process.env.NODE_ENV==='production'),maxAge:7*24*60*60});
+  else store.delete('rentping-invite-next');
+}
+
+export async function signIn(_state:ActionState,form:FormData):Promise<ActionState> {
+  if(!supabaseConfigured()) return missing;
+  const credentials=z.object({email:emailSchema,password:z.string().min(1).max(128)}).safeParse({email:input(form,'email'),password:input(form,'password')});
+  if(!credentials.success) return {error:'Enter your email and password.'};
+  const db=await createClient();
+  const {data,error}=await db.auth.signInWithPassword(credentials.data);
+  if(error||!data.user) return {error:'Unable to sign in. Check your email, password and verification status.'};
+  const next=safeNext(input(form,'next'));
+  await rememberActivePortal(data.user.id,next);
+  await rememberInvitation('/dashboard');
+  redirect(next);
+}
+export async function register(_state:ActionState,form:FormData):Promise<ActionState> {
+  if(!supabaseConfigured()) return missing;
+  const parsed=z.object({fullName:z.string().trim().min(2).max(100),email:emailSchema,password:passwordSchema}).safeParse({fullName:input(form,'fullName'),email:input(form,'email'),password:input(form,'password')});
+  if(!parsed.success) return {error:'Enter a name, a valid email and a password of at least 8 characters.'};
+  const db=await createClient();
+  const next = safeNext(input(form,'next') || '/onboarding');
+  await rememberInvitation(next);
+  const {data,error}=await db.auth.signUp({email:parsed.data.email,password:parsed.data.password,options:{data:{full_name:parsed.data.fullName},emailRedirectTo:isTenantDestination(next)?`${siteUrl()}/auth/callback`:`${siteUrl()}/auth/callback?next=/onboarding`}});
+  if(error) return {error:'Could not create an account at this time. Please try again.'};
+  if(data.session&&data.user) { await rememberActivePortal(data.user.id,next); await rememberInvitation('/dashboard'); redirect(next); }
+  return {success:'Check your email for a verification link, then sign in.'};
+}
+export async function googleSignIn(form:FormData) {
+  const next=safeNext(input(form,'next'));
+  const portal=isTenantDestination(next)?'tenant':'landlord';
+  if(!supabaseConfigured()) redirect(portalLoginHref(portal,next,'configure'));
+  if(!googleAuthConfigured()) redirect(portalLoginHref(portal,next,'oauth'));
+  const db=await createClient();
+  await rememberInvitation(next);
+  const {data,error}=await db.auth.signInWithOAuth({provider:'google',options:{redirectTo:`${siteUrl()}/auth/callback`}});
+  if(error || !data.url) redirect(portalLoginHref(portal,next,'oauth'));
+  redirect(data.url);
+}
+export async function forgotPassword(_state:ActionState,form:FormData):Promise<ActionState> {
+  if(!supabaseConfigured()) return missing;
+  const email=emailSchema.safeParse(input(form,'email'));
+  if(!email.success) return {error:'Enter a valid email address.'};
+  const db=await createClient();
+  await db.auth.resetPasswordForEmail(email.data,{redirectTo:`${siteUrl()}/auth/callback?next=/reset-password`});
+  return {success:'If an account exists for this email, a reset link will be sent.'};
+}
+export async function resetPassword(_state:ActionState,form:FormData):Promise<ActionState> {
+  const password=passwordSchema.safeParse(input(form,'password'));
+  if(!password.success) return {error:'Use at least 8 characters.'};
+  const {db}=await requireUser();
+  const {error}=await db.auth.updateUser({password:password.data});
+  if(error) return {error:'Unable to reset password. Request a new reset link.'};
+  redirect('/dashboard');
+}
+export async function logout(form?:FormData) { if(supabaseConfigured()){ const db=await createClient(); await db.auth.signOut(); } const next=safeNext(form ? input(form,'next') : null); await rememberInvitation('/dashboard'); await clearActivePortal(); redirect(portalLoginHref(isTenantDestination(next)?'tenant':'landlord',next)); }
+
+export async function createWorkspace(_state:ActionState,form:FormData):Promise<ActionState> {
+  const {db}=await requireUser();
+  const parsed=workspaceSchema.safeParse(Object.fromEntries(['ownerName','businessName','firstPropertyName','firstPropertyKind','firstPropertyAddress','instructions'].map(key=>[key,input(form,key)])));
+  if(!parsed.success) return {error:parsed.error.issues[0]?.message??'Check your information.'};
+  const v=parsed.data;
+  const {error}=await db.rpc('create_workspace',{owner_name:v.ownerName,business_name:v.businessName,first_property_name:v.firstPropertyName||null,first_property_kind:v.firstPropertyKind,first_property_address:v.firstPropertyAddress||null,instructions:v.instructions});
+  if(error) return {error:'Could not create the workspace. Check the database migration and try again.'};
+  redirect('/dashboard');
+}
+export async function addProperty(_state:ActionState,form:FormData):Promise<ActionState> {
+  const {db,organization}=await requireWorkspace();
+  const parsed=propertySchema.safeParse({name:input(form,'name'),kind:input(form,'kind'),address:input(form,'address')});
+  if(!parsed.success) return {error:'Enter a property name, type and address.'};
+  const {error}=await db.from('properties').insert({...parsed.data,organization_id:organization.id});
+  if(error) return {error:error.message.includes('Subscription limit')?'Your current plan has reached its property limit.':'Could not add property.'};
+  revalidatePath('/dashboard/properties');revalidatePath('/dashboard');return {success:'Property added successfully.'};
+}
+export async function addUnit(_state:ActionState,form:FormData):Promise<ActionState> {
+  const {db,organization}=await requireWorkspace();
+  const parsed=z.object({property_id:z.string().uuid(),name:z.string().trim().min(1).max(100),capacity:z.coerce.number().int().min(1).max(100)}).safeParse({property_id:input(form,'property_id'),name:input(form,'name'),capacity:input(form,'capacity')});
+  if(!parsed.success) return {error:'Choose a property, unit name and valid capacity.'};
+  let monthly_rent_centavos:number; try {monthly_rent_centavos=parseCentavos(input(form,'rent'));}catch{return {error:'Enter a valid monthly rent.'};}
+  const {error}=await db.from('rental_units').insert({...parsed.data,organization_id:organization.id,monthly_rent_centavos});
+  if(error) return {error:error.message.includes('Subscription limit')?'Your current plan has reached its unit limit.':'Could not add unit. Check its name and property.'};
+  revalidatePath('/dashboard/units');revalidatePath('/dashboard');return {success:'Unit added successfully.'};
+}
+
+export async function deleteAccount(_state: ActionState, form: FormData): Promise<ActionState> {
+  const { db, user } = await requireUser();
+  if (input(form, 'confirmation') !== 'DELETE') return {error:'Type DELETE to confirm permanent account deletion.'};
+  if (user.app_metadata.provider === 'email') {
+    const password = z.string().min(1).max(128).safeParse(input(form, 'password'));
+    if (!password.success || !user.email) return {error:'Enter your current password.'};
+    const { data, error } = await db.auth.signInWithPassword({email:user.email,password:password.data});
+    if (error || data.user?.id !== user.id) return {error:'Could not verify your password. Please try again.'};
+  }
+  const { error } = await db.rpc('delete_own_account', {confirmation:'DELETE'});
+  if (error) {
+    if (error.message.includes('Shared workspace must be resolved first'))
+      return {error:'Your workspace has other members or tenant records. Contact support to arrange ownership transfer or data retention before deleting your account.'};
+    if (error.message.includes('Fresh sign-in required'))
+      return {error:'Please sign out and sign in again, then return here within five minutes to delete your account.'};
+    return {error:'Your account was not deleted. Please try again or contact support.'};
+  }
+  // The deleted auth user has no live sessions. Remove local auth cookies even
+  // if the auth service rejects sign-out with the now-invalid access token.
+  try { await db.auth.signOut({scope:'local'}); } catch { /* clear below */ }
+  const store = await cookies();
+  const project = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).hostname.split('.')[0];
+  const key = 'sb-' + project + '-auth-token';
+  for (const cookie of store.getAll()) {
+    if (cookie.name === key || cookie.name.startsWith(key + '.') || cookie.name === key + '-code-verifier')
+      store.delete(cookie.name);
+  }
+  await clearActivePortal();
+  redirect('/login?notice=account-deleted');
+}
+export async function createTenantInvitation(_state:ActionState, form:FormData):Promise<ActionState> {
+  const {db,organization}=await requireWorkspace();
+  const parsed=z.object({unit:z.uuid(),email:emailSchema,startsOn:z.iso.date(),dueDay:z.coerce.number().int().min(1).max(28)})
+    .safeParse({unit:input(form,'unit'),email:input(form,'email'),startsOn:input(form,'startsOn'),dueDay:input(form,'dueDay')});
+  if(!parsed.success) return {error:'Select a rental unit and enter a valid email, start date and due day (1–28).'};
+  const v=parsed.data;
+  const {data,error}=await db.rpc('invite_tenant',{p_org:organization.id,p_unit:v.unit,p_email:v.email,p_starts_on:v.startsOn,p_due_day:v.dueDay});
+  if(error || typeof data!=='string' || !/^[a-f0-9]{64}$/.test(data)) {
+    const message=error?.message??'';
+    if(message.includes('pending invitation')) return {error:'A pending invitation already exists for that email. Revoke it before creating another.'};
+    if(message.includes('Rental unit is full')) return {error:'This unit is already at maximum occupancy.'};
+    if(message.includes('Rental unit unavailable')) return {error:'This rental unit is unavailable.'};
+    return {error:'Could not create the invitation. Check the rental details and try again.'};
+  }
+  revalidatePath('/dashboard/tenants');
+  return {success:'Invitation created. Share this one-time link with the tenant.',invitationUrl:new URL('/invite/'+data,siteUrl()).href};
+}
+
+export async function revokeTenantInvitation(_state:ActionState, form:FormData):Promise<ActionState> {
+  const {db,organization}=await requireWorkspace();
+  const id=z.uuid().safeParse(input(form,'invitation'));
+  if(!id.success) return {error:'Invalid invitation.'};
+  const {error}=await db.rpc('revoke_tenant_invitation',{p_org:organization.id,p_invitation:id.data});
+  if(error) return {error:'This invitation is no longer pending or could not be revoked.'};
+  revalidatePath('/dashboard/tenants');
+  return {success:'Invitation revoked.'};
+}
+
+export async function acceptTenantInvitation(_state:ActionState, form:FormData):Promise<ActionState> {
+  const token=input(form,'token');
+  if(!/^[a-f0-9]{64}$/.test(token)) return {error:'Invalid invitation. Ask your landlord for a new link.'};
+  const {db,user}=await requireUser('tenant','/invite/'+token);
+  const {error}=await db.rpc('accept_tenant_invitation',{p_token:token});
+  if(error) {
+    const m=error.message;
+    if(m.includes('Rental unit is full')) return {error:'The rental unit is now full. Please ask your landlord for another unit.'};
+    if(m.includes('Verified email')) return {error:'Verify your email address before accepting this invitation.'};
+    if(m.includes('already has')||m.includes('different workspace role')||m.includes('Existing tenant record')) return {error:'An existing workspace or rental record needs your landlord’s assistance before you can accept.'};
+    return {error:'This invitation is unavailable. Make sure you are signed in with the invited email or ask your landlord for a new link.'};
+  }
+  await rememberActivePortal(user.id,'/tenant');
+  revalidatePath('/tenant');
+  redirect('/tenant');
+}
