@@ -13,6 +13,7 @@
     "test:e2e": "playwright test",
     "test:unit": "vitest run",
     "benchmark:navigation": "node scripts/benchmark-navigation.mjs",
+    "benchmark:admin-navigation": "node scripts/benchmark-admin-navigation.mjs",
     "test:portal-isolation": "node scripts/test-portal-isolation.mjs",
     "test:admin-verification": "node scripts/test-admin-verification.mjs"
   },

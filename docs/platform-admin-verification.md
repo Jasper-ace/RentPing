@@ -25,6 +25,11 @@ The privacy notice is a development draft. Use fictional documents during testin
 ## Tests
 
 Apply migrations in order on nonproduction projects. Run `npm run typecheck`, `npm run lint`, `npm test` and `npm run test:admin-verification`. The browser suite uses fictional fixtures and simulated Auth/MFA (no real ID uploads); validate a dedicated real admin's MFA enrollment after provisioning before allowing production reviews.
+
+## Admin navigation performance
+
+Run `npm run benchmark:admin-navigation -- current` for a production build against the isolated Auth/database fixture with 150 ms of simulated request latency. The benchmark measures initial page responses, visible navigation feedback, and fully loaded content separately. It verifies that idle and hovered links do not fetch private records, and that revoked admin privileges prevent subsequent navigation. The console keeps its shell mounted, uses locally bundled skeletons during pending link transitions, and supports client-side directory searches. Auth user verification and the live admin/MFA access RPC run concurrently within a request, and both must succeed before retrieving admin records. No cross-request admin data cache, full-data prefetch, evidence prefetch, or change to RLS is introduced.
+
 ## Password recovery
 
 Request a fresh email at /forgot-password. For the default Supabase email template, copy the Reset password link address without opening it, then paste it into /recover-password with the account email. RentPing validates the configured Auth origin and verifies the recovery token hash directly with Supabase; the embedded redirect is ignored. This works across browsers without a PKCE cookie. If custom SMTP is configured, the optional template at `supabase/templates/password-recovery.html` can instead send a six-digit recovery OTP accepted by the same form. Supabase enforces expiry and one-time use. An already consumed link requires a fresh message. Admin sign-in still requires MFA.

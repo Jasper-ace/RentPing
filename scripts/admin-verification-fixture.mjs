@@ -6,19 +6,21 @@ const owner='20000000-0000-4000-8000-000000000011',tenant='20000000-0000-4000-80
 const date=new Date().toISOString(),password='Demo-Only-Secret-64!';
 export const fixtureRecoveryToken='pkce_'+'a'.repeat(56);
 export const demoCredentials={owner:'owner@example.test',tenant:'tenant@example.test',admin:'admin@example.test',password};
-export async function adminFixture(port){
+export async function adminFixture(port,{latencyMs=0}={}){
   const image=await sharp({create:{width:640,height:400,channels:3,background:'#dbeafe'}}).composite([{input:Buffer.from(`<svg width="640" height="400"><rect x="30" y="30" width="580" height="340" rx="20" fill="#fff"/><text x="50" y="100" font-size="30" fill="#142033">DEMO ID — NOT A REAL DOCUMENT</text><text x="50" y="170" font-size="24" fill="#142033">Demo Landlord</text><text x="50" y="240" font-size="20" fill="#142033">Synthetic test image</text></svg>`)}]).jpeg().toBuffer();
   const users=[{id:owner,email:demoCredentials.owner,name:'Demo Landlord',portal:'landlord'},{id:tenant,email:demoCredentials.tenant,name:'Demo Tenant',portal:'tenant'},{id:admin,email:demoCredentials.admin,name:'Demo Admin',portal:'admin'}].map(u=>({id:u.id,email:u.email,aud:'authenticated',role:'authenticated',app_metadata:{provider:'email',providers:['email']},user_metadata:{full_name:u.name},created_at:date,updated_at:date,email_confirmed_at:date,is_anonymous:false,factors:[],portal:u.portal}));
   const organization={id:org,name:'Demo Rentals',status:'active',timezone:'Asia/Manila',created_at:date};
   const members=[{organization_id:org,user_id:owner,role:'owner',created_at:date},{organization_id:org,user_id:tenant,role:'tenant',created_at:date}];
-  const requests=[],events=[],objects=new Map(),sessions=new Map(),recoveryCodes=new Map(),passwords=new Map(users.map(u=>[u.id,password]));
+  const requests=[],events=[],calls=[],objects=new Map(),sessions=new Map(),recoveryCodes=new Map(),passwords=new Map(users.map(u=>[u.id,password]));
+  let adminEnabled=true;
   const authToken=(u,aal='aal1')=>{const h=Buffer.from(JSON.stringify({alg:'HS256',typ:'JWT'})).toString('base64url');const p=Buffer.from(JSON.stringify({sub:u.id,aud:'authenticated',role:'authenticated',aal,session_id:randomUUID(),exp:Math.floor(Date.now()/1000)+3600,iat:Math.floor(Date.now()/1000)})).toString('base64url');const token=h+'.'+p+'.'+createHmac('sha256','fixture-admin-only').update(h+'.'+p).digest('base64url');sessions.set(token,{u,aal});return {access_token:token,refresh_token:'refresh-'+u.id,token_type:'bearer',expires_in:3600,user:u};};
   const event=(id,actor,action)=>events.push({id:events.length+1,request_id:id,actor_id:actor,action,created_at:new Date().toISOString()});
   const body=async req=>{let s='';for await(const chunk of req)s+=chunk;try{return JSON.parse(s)}catch{return {}}};
   const json=(res,status,value)=>{res.statusCode=status;res.setHeader('Content-Type','application/json');res.end(JSON.stringify(value));};
   const deny=res=>json(res,403,{message:'Access denied',code:'42501'});
   const server=http.createServer(async(req,res)=>{try{
-    const url=new URL(req.url,'http://127.0.0.1:'+port),token=(req.headers.authorization||'').replace(/^Bearer /,''),session=sessions.get(token),u=session?.u,ready=u?.id===admin&&session.aal==='aal2';
+    const url=new URL(req.url,'http://127.0.0.1:'+port),token=(req.headers.authorization||'').replace(/^Bearer /,''),session=sessions.get(token),u=session?.u,ready=adminEnabled&&u?.id===admin&&session.aal==='aal2';
+    if(url.pathname.startsWith('/auth/v1/')||url.pathname.startsWith('/rest/v1/')||url.pathname.startsWith('/storage/v1/')){calls.push({path:url.pathname,method:req.method,at:Date.now()});if(latencyMs)await new Promise(r=>setTimeout(r,latencyMs));}
     if(url.pathname==='/auth/v1/token'&&req.method==='POST'){const b=await body(req);const found=users.find(x=>x.email===b.email&&b.password===passwords.get(x.id));return found?json(res,200,authToken(found)):json(res,400,{error:'invalid_grant',message:'Invalid credentials'});}
     if(url.pathname==='/auth/v1/recover'&&req.method==='POST'){const b=await body(req);if(users.some(x=>x.email===b.email))recoveryCodes.set(b.email,'654321');return json(res,200,{});}
     if(url.pathname==='/auth/v1/verify'&&req.method==='POST'){const b=await body(req),found=users.find(x=>b.token_hash===fixtureRecoveryToken?x.id===admin&&recoveryCodes.has(x.email):x.email===b.email&&recoveryCodes.get(x.email)===b.token&&recoveryCodes.has(x.email));if(!found||b.type!=='recovery')return json(res,403,{code:'otp_expired',message:'Invalid or expired code'});recoveryCodes.delete(found.email);return json(res,200,authToken(found));}
@@ -32,7 +34,7 @@ export async function adminFixture(port){
     if(url.pathname.endsWith('/verify')&&url.pathname.includes('/factors/')){const b=await body(req);if(u?.id!==admin||b.code!=='123456')return deny(res);u.factors[0].status='verified';return json(res,200,authToken(u,'aal2'));}
     if(url.pathname.startsWith('/rest/v1/rpc/')){
       const rpc=url.pathname.split('/').at(-1),b=await body(req),v=requests.find(r=>r.id===b.p_id);
-      if(rpc==='platform_admin_access')return json(res,200,u?.id===admin?(ready?'ready':'mfa_required'):'none');
+      if(rpc==='platform_admin_access')return json(res,200,adminEnabled&&u?.id===admin?(ready?'ready':'mfa_required'):'none');
       if(rpc==='platform_admin_overview')return ready?json(res,200,{accounts:2,landlords:1,tenants:1,workspaces:1,properties:0,units:0,listings:0,pending:requests.filter(v=>v.status==='pending').length,verified:requests.filter(v=>v.status==='approved').length}):deny(res);
       if(rpc==='platform_admin_landlords')return ready?json(res,200,[{...organization,full_name:'Demo Landlord',email:demoCredentials.owner,properties:0,units:0,verification_status:requests.at(-1)?.status??'unverified'}]):deny(res);
       if(rpc==='begin_landlord_verification'){if(u?.id!==owner||b.p_org!==org||requests.some(v=>['draft','pending','approved'].includes(v.status)))return deny(res);const id=randomUUID(),path=owner+'/'+id+'.jpg';requests.push({id,organization_id:org,applicant_id:owner,workspace_name:'Demo Rentals',legal_name:b.p_legal_name,id_type:b.p_id_type,document_path:path,status:'draft',created_at:date,submitted_at:null,reviewed_at:null,decision_note:'',evidence_deleted_at:null});return json(res,200,{id,path});}
@@ -51,5 +53,5 @@ export async function adminFixture(port){
     return json(res,404,{message:'Unknown fixture route'});
   }catch(error){console.error(error);return json(res,500,{message:'Fixture error'});}});
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve)});
-  return {server,image,requests,events,objects,recoveryCodes,passwords};
+  return {server,image,requests,events,objects,recoveryCodes,passwords,calls,revokeAdmin(){adminEnabled=false;}};
 }
