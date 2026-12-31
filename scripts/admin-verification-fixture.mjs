@@ -4,6 +4,7 @@ import {createHmac,randomUUID} from 'node:crypto';
 import sharp from 'sharp';
 const owner='20000000-0000-4000-8000-000000000011',tenant='20000000-0000-4000-8000-000000000012',admin='20000000-0000-4000-8000-000000000013',org='10000000-0000-4000-8000-000000000011',factor='90000000-0000-4000-8000-000000000011';
 const date=new Date().toISOString(),password='Demo-Only-Secret-64!';
+export const fixtureRecoveryToken='pkce_'+'a'.repeat(56);
 export const demoCredentials={owner:'owner@example.test',tenant:'tenant@example.test',admin:'admin@example.test',password};
 export async function adminFixture(port){
   const image=await sharp({create:{width:640,height:400,channels:3,background:'#dbeafe'}}).composite([{input:Buffer.from(`<svg width="640" height="400"><rect x="30" y="30" width="580" height="340" rx="20" fill="#fff"/><text x="50" y="100" font-size="30" fill="#142033">DEMO ID — NOT A REAL DOCUMENT</text><text x="50" y="170" font-size="24" fill="#142033">Demo Landlord</text><text x="50" y="240" font-size="20" fill="#142033">Synthetic test image</text></svg>`)}]).jpeg().toBuffer();
@@ -20,7 +21,7 @@ export async function adminFixture(port){
     const url=new URL(req.url,'http://127.0.0.1:'+port),token=(req.headers.authorization||'').replace(/^Bearer /,''),session=sessions.get(token),u=session?.u,ready=u?.id===admin&&session.aal==='aal2';
     if(url.pathname==='/auth/v1/token'&&req.method==='POST'){const b=await body(req);const found=users.find(x=>x.email===b.email&&b.password===passwords.get(x.id));return found?json(res,200,authToken(found)):json(res,400,{error:'invalid_grant',message:'Invalid credentials'});}
     if(url.pathname==='/auth/v1/recover'&&req.method==='POST'){const b=await body(req);if(users.some(x=>x.email===b.email))recoveryCodes.set(b.email,'654321');return json(res,200,{});}
-    if(url.pathname==='/auth/v1/verify'&&req.method==='POST'){const b=await body(req),found=users.find(x=>x.email===b.email);if(!found||b.type!=='recovery'||!recoveryCodes.has(b.email)||recoveryCodes.get(b.email)!==b.token)return json(res,403,{code:'otp_expired',message:'Invalid or expired code'});recoveryCodes.delete(b.email);return json(res,200,authToken(found));}
+    if(url.pathname==='/auth/v1/verify'&&req.method==='POST'){const b=await body(req),found=users.find(x=>b.token_hash===fixtureRecoveryToken?x.id===admin&&recoveryCodes.has(x.email):x.email===b.email&&recoveryCodes.get(x.email)===b.token&&recoveryCodes.has(x.email));if(!found||b.type!=='recovery')return json(res,403,{code:'otp_expired',message:'Invalid or expired code'});recoveryCodes.delete(found.email);return json(res,200,authToken(found));}
     if(url.pathname==='/auth/v1/user'&&req.method==='PUT'){const b=await body(req);if(!u||!b.password)return deny(res);passwords.set(u.id,b.password);return json(res,200,u);}
     if(url.pathname==='/auth/v1/user')return u?json(res,200,u):json(res,401,{message:'No session'});
     if(url.pathname==='/auth/v1/logout'){sessions.delete(token);res.statusCode=204;return res.end();}

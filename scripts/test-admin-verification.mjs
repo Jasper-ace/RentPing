@@ -4,7 +4,7 @@ import {existsSync} from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
-import {adminFixture,demoCredentials} from './admin-verification-fixture.mjs';
+import {adminFixture,demoCredentials,fixtureRecoveryToken} from './admin-verification-fixture.mjs';
 
 const root=process.cwd(),base='http://127.0.0.1:3193';
 await fs.mkdir('test-results',{recursive:true});
@@ -24,13 +24,14 @@ try{
   const adminCtx=await browser.newContext({viewport:{width:1440,height:900}}),admin=await adminCtx.newPage();
   const adminPassword='Fixture-Updated-Password-2026!';
   const login=async(page,route,email)=>{await page.goto(base+route);await page.getByLabel('Email address').fill(email);await page.getByLabel('Password',{exact:true}).fill(email===demoCredentials.admin?adminPassword:demoCredentials.password);await page.getByRole('button',{name:'Sign in',exact:true}).click();};
+  const recoveryLink='http://127.0.0.1:3194/auth/v1/verify?token='+fixtureRecoveryToken+'&type=recovery&redirect_to='+encodeURIComponent(base+'/auth/callback?next=/reset-password');
   const requestCtx=await browser.newContext(),requestPage=await requestCtx.newPage();
-  await requestPage.goto(base+'/forgot-password');await requestPage.getByLabel('Email address').fill(demoCredentials.admin);await requestPage.getByRole('button',{name:'Send recovery code'}).click();await requestPage.getByRole('status').filter({hasText:'password reset code'}).waitFor();assert.equal(fixture.recoveryCodes.get(demoCredentials.admin),'654321');await requestCtx.close();
+  await requestPage.goto(base+'/forgot-password');await requestPage.getByLabel('Email address').fill(demoCredentials.admin);await requestPage.getByRole('button',{name:'Send reset email'}).click();await requestPage.getByRole('status').filter({hasText:'password reset email'}).waitFor();assert.equal(fixture.recoveryCodes.get(demoCredentials.admin),'654321');await requestCtx.close();
   // A separate browser context must be able to recover without the request's PKCE cookie.
-  await admin.goto(base+'/recover-password');await admin.getByLabel('Email address').fill(demoCredentials.admin);await admin.getByLabel('Six-digit recovery code').fill('000000');await admin.getByRole('button',{name:'Verify code'}).click();await admin.getByRole('alert').filter({hasText:'invalid or expired'}).waitFor();
-  await admin.getByLabel('Email address').fill(demoCredentials.admin);await admin.getByLabel('Six-digit recovery code').fill('654321');await admin.getByRole('button',{name:'Verify code'}).click();await admin.waitForURL(base+'/reset-password');await admin.getByLabel('New password').fill(adminPassword);await admin.getByRole('button',{name:'Update password'}).click();await admin.waitForURL(base+'/admin/login?notice=password-reset');await admin.getByText('Password updated. Sign in with your new password.').waitFor();assert.equal(fixture.recoveryCodes.has(demoCredentials.admin),false);assert.equal((await adminCtx.cookies()).filter(c=>c.name.includes('-auth-token')&&c.value).length,0);
-  await admin.goto(base+'/recover-password');await admin.getByLabel('Email address').fill(demoCredentials.admin);await admin.getByLabel('Six-digit recovery code').fill('654321');await admin.getByRole('button',{name:'Verify code'}).click();await admin.getByRole('alert').filter({hasText:'invalid or expired'}).waitFor();
-  console.log('PASS cross-browser recovery, invalid and replayed code denial, password update and dedicated admin sign-in');
+  await admin.goto(base+'/recover-password');await admin.getByLabel('Email address').fill(demoCredentials.admin);await admin.getByLabel('Recovery link or code').fill('000000');await admin.getByRole('button',{name:'Verify recovery'}).click();await admin.getByRole('alert').filter({hasText:'invalid or expired'}).waitFor();
+  await admin.getByLabel('Email address').fill(demoCredentials.admin);await admin.getByLabel('Recovery link or code').fill(recoveryLink);await admin.getByRole('button',{name:'Verify recovery'}).click();await admin.waitForURL(base+'/reset-password');await admin.getByLabel('New password').fill(adminPassword);await admin.getByRole('button',{name:'Update password'}).click();await admin.waitForURL(base+'/admin/login?notice=password-reset');await admin.getByText('Password updated. Sign in with your new password.').waitFor();assert.equal(fixture.recoveryCodes.has(demoCredentials.admin),false);assert.equal((await adminCtx.cookies()).filter(c=>c.name.includes('-auth-token')&&c.value).length,0);
+  await admin.goto(base+'/recover-password');await admin.getByLabel('Email address').fill(demoCredentials.admin);await admin.getByLabel('Recovery link or code').fill(recoveryLink);await admin.getByRole('button',{name:'Verify recovery'}).click();await admin.getByRole('alert').filter({hasText:'invalid or expired'}).waitFor();
+  console.log('PASS cross-browser recovery, invalid code and replayed link denial, password update and dedicated admin sign-in');
   await owner.goto(base+'/admin');await owner.waitForURL(base+'/admin/login');
   for(const e of [demoCredentials.owner,demoCredentials.tenant]){await login(owner,'/admin/login',e);await owner.getByRole('alert').filter({hasText:'Unable to sign in.'}).waitFor();assert.equal((await ownerCtx.cookies()).filter(c=>c.name.includes('-auth-token')&&c.value).length,0);}
   console.log('PASS guest and ordinary accounts denied admin portal');

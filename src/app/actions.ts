@@ -14,6 +14,7 @@ import { emailSchema,passwordSchema,workspaceSchema,propertySchema } from '@/lib
 import { requireUser, requireWorkspace } from '@/lib/workspace';
 import { parseCentavos } from '@/lib/format';
 import { validateAmenities } from '@/lib/amenities';
+import { recoveryCredential } from '@/lib/recovery';
 
 export type ActionState = { error?: string; success?: string; invitationUrl?: string };
 const missing = {error:'Supabase is not configured. Follow the setup in README.md, or explore the demo.'};
@@ -78,16 +79,19 @@ export async function forgotPassword(_state:ActionState,form:FormData):Promise<A
   if(!email.success) return {error:'Enter a valid email address.'};
   const db=await createClient();
   await db.auth.resetPasswordForEmail(email.data,{redirectTo:`${siteUrl()}/auth/callback?next=/reset-password`});
-  return {success:'If an account exists for this email, a password reset code will be sent.'};
+  return {success:'If an account exists for this email, a password reset email will be sent.'};
 }
 export async function verifyRecoveryCode(_state:ActionState,form:FormData):Promise<ActionState> {
   if(!supabaseConfigured()) return missing;
-  const parsed=z.object({email:emailSchema,token:z.string().trim().regex(/^\d{6}$/)}).safeParse({email:input(form,'email'),token:input(form,'code')});
-  if(!parsed.success) return {error:'Enter your email address and six-digit recovery code.'};
+  const email=emailSchema.safeParse(input(form,'email'));
+  const credential=recoveryCredential(input(form,'code'),process.env.NEXT_PUBLIC_SUPABASE_URL);
+  if(!email.success||!credential)return {error:'Enter your email address and a valid reset link or six-digit recovery code.'};
   const db=await createClient();
-  // An email recovery OTP is single-use and verified by Supabase, independent of PKCE cookies.
-  const {data,error}=await db.auth.verifyOtp({...parsed.data,type:'recovery'});
-  if(error||!data.user||!data.session) return {error:'The recovery code is invalid or expired. Request a new code and try again.'};
+  // Verify the code or token hash directly with Supabase; never navigate to the pasted URL.
+  const {data,error}=await db.auth.verifyOtp(credential.kind==='code'?{email:email.data,token:credential.token,type:'recovery'}:{token_hash:credential.token_hash,type:'recovery'});
+  const invalid={error:'The recovery link or code is invalid or expired. Request a new reset email and try again.'};
+  if(error||!data.user||!data.session)return invalid;
+  if(data.user.email?.toLowerCase()!==email.data.toLowerCase()){await discardPortalSession(db);return invalid;}
   await clearActivePortal();
   const store=await cookies();
   store.delete('rentping-auth-next');
@@ -99,7 +103,7 @@ export async function resetPassword(_state:ActionState,form:FormData):Promise<Ac
   if(!password.success) return {error:'Use at least 8 characters.'};
   const {db,user}=await requireUser();
   const {error}=await db.auth.updateUser({password:password.data});
-  if(error) return {error:'Unable to update your password. Choose a different password or request a new recovery code.'};
+  if(error) return {error:'Unable to update your password. Choose a different password or request a new password reset email.'};
   let destination='/login?notice=password-reset';
   try{
     const {roles,registered}=await accountAccess(db,user.id);
