@@ -23,16 +23,18 @@ export async function proxy(request: NextRequest) {
       },
     },
   });
-  // Refresh on the server and propagate the cookies to both the current
-  // request and the browser. Never use an unverified cookie as authorization.
-  const {data:{user},error}=await supabase.auth.getUser();
+  // Verify the signed access token and refresh it when needed. With asymmetric
+  // signing keys Supabase uses cached public keys instead of a network user lookup.
+  // All protected pages/actions still verify the live user and membership themselves.
+  const {data,error}=await supabase.auth.getClaims();
+  const userId=data?.claims.sub;
   const portal=portalForPath(request.nextUrl.pathname);
   const prefetch=request.headers.has('next-router-prefetch')||request.headers.has('next-router-segment-prefetch')||(request.headers.get('purpose')??'').includes('prefetch')||(request.headers.get('sec-purpose')??'').includes('prefetch');
-  if(user&&!error&&portal&&request.method==='GET'&&!prefetch&&readActivePortal(request.cookies.get(ACTIVE_PORTAL_COOKIE)?.value,user.id)!==portal){
-    const membership=await supabase.from('organization_members').select('role').eq('user_id',user.id).eq('role',portal==='tenant'?'tenant':'owner').limit(1).maybeSingle();
-    if(!membership.error&&membership.data) response.cookies.set(ACTIVE_PORTAL_COOKIE,activePortalValue(user.id,portal),{...options,maxAge:365*24*60*60});
+  if(userId&&!error&&portal&&request.method==='GET'&&!prefetch&&readActivePortal(request.cookies.get(ACTIVE_PORTAL_COOKIE)?.value,userId)!==portal){
+    const membership=await supabase.from('organization_members').select('role').eq('user_id',userId).eq('role',portal==='tenant'?'tenant':'owner').limit(1).maybeSingle();
+    if(!membership.error&&membership.data) response.cookies.set(ACTIVE_PORTAL_COOKIE,activePortalValue(userId,portal),{...options,maxAge:365*24*60*60});
   }
   response.headers.set('Cache-Control','private, no-store');
   return response;
 }
-export const config = { matcher: ['/','/dashboard/:path*','/onboarding','/account/:path*','/invite/:path*','/login','/register','/reset-password','/tenant/:path*','/landlord/:path*','/admin/:path*'] };
+export const config = { matcher: ['/','/dashboard/:path*','/onboarding','/account/:path*','/invite/:path*','/login','/register','/reset-password','/tenant/:path*','/landlord/:path*','/admin/:path*','/marketplace/:path*'] };

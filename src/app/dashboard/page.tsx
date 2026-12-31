@@ -8,7 +8,7 @@ export default async function Page(){
   const month=manilaDate().slice(0,7)+'-01';
   const [properties,units,invoices]=await Promise.all([
     db.from('properties').select('id',{count:'exact',head:true}).eq('organization_id',organization.id).is('archived_at',null),
-    db.from('rental_units').select('id,status',{count:'exact'}).eq('organization_id',organization.id),
+    db.from('rental_units').select('id,status',{count:'exact'}).eq('organization_id',organization.id).is('archived_at',null),
     db.from('invoices').select('total_centavos,paid_centavos,status').eq('organization_id',organization.id).eq('period_start',month).not('status','in','(draft,cancelled)'),
   ]);
   if(properties.error||units.error||invoices.error)throw new Error('Could not load dashboard statistics.');

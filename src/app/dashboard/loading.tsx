@@ -1,1 +1,2 @@
-export default function Loading(){return <div className="loading-panel" role="status">Loading your workspace…</div>;}
+import {WorkspaceLoading} from '@/components/workspace-loading';
+export default function Loading(){return <WorkspaceLoading/>;}

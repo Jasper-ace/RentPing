@@ -52,6 +52,24 @@ Typing, motion, spotlighting and placement are implemented in `src/components/to
 
 Run supabase/tests/tenant_invitations.sql in the development database to verify cross-organization isolation and invitation use. It rolls back all synthetic records.
 
+### Rental inclusions and move-out requests
+
+- In **Rental units**, select a property to see its type-specific amenity checklist, enter the maximum number of people, and create the unit. One active tenant agreement consumes one occupancy slot. Existing units have no inclusions until configured on creation of a new unit.
+- Tenants can see the amenities and maximum occupancy under **My rentals**. They can request to leave from their active rental; the agreement remains active while the request is pending.
+- Landlords review requests under **Tenants → Leave requests**. Approving ends the agreement immediately (or cancels a future-start agreement); declining keeps it active. Past invoices and payments stay available, and shared units remain occupied until their last active agreement ends.
+- **Delete** on an unoccupied rental unit removes it from active lists and plan usage by archiving it. Existing leases and invoices are retained, and outstanding invitation links are revoked. A unit with an active agreement or pending leave request cannot be removed.
+- Apply `supabase/migrations/20261231025300_rental_lifecycle.sql` to environments that do not yet have it. `supabase/tests/rental_lifecycle.sql` verifies the lifecycle and authorization using rollback-only fixture records.
+
+### Rental marketplace
+
+- Public catalog: `/marketplace`. Anyone can browse published, available units and filter by location, property type, monthly budget and amenity. No demonstration rentals are inserted into the live marketplace.
+- Landlords: open **Rental listings** (`/dashboard/listings`), choose an existing rental unit, create a draft, enter its public location and description, set deposit/advance and due day. Open **Edit details & media** to upload up to five photos (JPG, PNG or WebP, 5 MB each) and optionally one MP4 walkthrough (20 MB maximum). Remove a video before replacing it. Photos and video can be used together or separately; publish when ready. Rent, capacity, occupancy and amenities come from the unit; full or archived units are automatically excluded from the catalog. Unpublish to hide a listing manually.
+- Tenants: open **Find rentals**, save favorites or submit an application with a proposed move-in date and optional message. A verified account is required to apply. The **My applications** page tracks decisions and permits withdrawing a pending request.
+- Landlords review applications in **Rental listings**. Approval transactionally creates the rental agreement and links the applicant's existing account, subject to current availability and the agreed terms. Rejected and withdrawn requests do not reserve occupancy. A future approved move-in reserves a slot. Existing invitation links still work independently.
+- Public listings include only deliberately published rental information, not tenant data or internal property addresses. Photos and videos are stored in private Supabase buckets and served with short-lived signed URLs. Photo and video transfers go directly to Storage using a signed upload instead of sending large files through a Vercel server action. The gallery provides native playback controls and photo selection without autoplay. Use H.264/AAC MP4 for best compatibility; no transcoding or caption generation is performed. Interrupted video uploads can be retried or discarded. Only attach media that is yours to publish; previously issued viewing links can remain usable for up to five minutes after unpublishing.
+- Rental inquiries use application messages and landlord replies. Real-time messaging, payment collection, boosted listings and email notification delivery are not implemented here.
+- Apply `supabase/migrations/20261231033643_marketplace.sql`, then `supabase/migrations/20261231041057_marketplace_video.sql`, then `supabase/migrations/20261231043437_marketplace_photo_limit.sql` on new environments. All are already applied to the configured RentPing database; do not reapply them there. Run `supabase/tests/marketplace.sql`, `supabase/tests/marketplace_video.sql` and `supabase/tests/marketplace_photo_limit.sql` to verify publication, authorization, applications, occupancy and media access using rollback-only fictional records.
+
 ## Validation
 
 ```powershell

@@ -1,4 +1,23 @@
 import { test, expect } from '@playwright/test';
+test('tenant auth pages show a responsive sample portal poster',async({page})=>{
+  await page.goto('/tenant/login');
+  const poster=page.getByRole('figure',{name:'Tenant portal demo with sample data'});
+  await expect(poster).toBeVisible();
+  await expect(poster.getByText('Demo',{exact:true})).toBeVisible();
+  await expect(poster.getByText('Sunrise Apartments')).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Tenant sign in'})).toBeVisible();
+  await page.getByRole('link',{name:'Create an account'}).click();
+  await expect(page.getByRole('heading',{name:'Create your tenant account'})).toBeVisible();
+  await expect(poster).toBeVisible();
+  const fits=await poster.evaluate(element=>{
+    const rect=element.getBoundingClientRect();
+    return rect.left>=0&&rect.right<=document.documentElement.clientWidth+1&&element.scrollWidth<=element.clientWidth+1;
+  });
+  expect(fits).toBe(true);
+  await page.goto('/landlord/login');
+  await expect(page.getByRole('heading',{name:'Landlord sign in'})).toBeVisible();
+  await expect(poster).toHaveCount(0);
+});
 test('protected tenant and landlord portals redirect to their own public login pages',async({page})=>{
   await page.goto('/tenant');
   await expect(page).toHaveURL(/\/tenant\/login(?:\?|$)/);

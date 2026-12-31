@@ -24,7 +24,7 @@ export function tourSteps(role: TourRole): TourStep[] {
     { id: 'sidebar', route: '/demo', target: 'sidebar-toggle', click: true, message: 'Toggle the navigation here to make more room for your dashboard.' },
   ];
   if (role === 'tenant') return [
-    { id: 'overview', route: '/tenant', navigate: true, target: 'tenant-overview-metrics', message: 'See your monthly rental amount, issued invoices and connected rentals here.' },
+    { id: 'overview', route: '/tenant', navigate: true, target: 'tenant-overview-metrics', message: 'See your monthly rent, outstanding invoices, connected rentals and next rent due date here.' },
     { id: 'rental', route: '/tenant', target: 'tenant-rental-panel', message: 'Your landlord connects you to a specific rental unit. Review your rental agreement and due day here.' },
     { id: 'invoices', route: '/tenant/payments', navigate: true, target: 'tenant-invoices', message: 'Check invoices, due dates and recorded payment history whenever your landlord issues them.' },
     { id: 'account', route: '/tenant/settings', navigate: true, target: 'tenant-settings', message: 'Manage your sign-in and review your connected accounts here.' },
