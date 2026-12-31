@@ -10,7 +10,7 @@ export async function adminFixture(port){
   const users=[{id:owner,email:demoCredentials.owner,name:'Demo Landlord',portal:'landlord'},{id:tenant,email:demoCredentials.tenant,name:'Demo Tenant',portal:'tenant'},{id:admin,email:demoCredentials.admin,name:'Demo Admin',portal:'admin'}].map(u=>({id:u.id,email:u.email,aud:'authenticated',role:'authenticated',app_metadata:{provider:'email',providers:['email']},user_metadata:{full_name:u.name},created_at:date,updated_at:date,email_confirmed_at:date,is_anonymous:false,factors:[],portal:u.portal}));
   const organization={id:org,name:'Demo Rentals',status:'active',timezone:'Asia/Manila',created_at:date};
   const members=[{organization_id:org,user_id:owner,role:'owner',created_at:date},{organization_id:org,user_id:tenant,role:'tenant',created_at:date}];
-  const requests=[],events=[],objects=new Map(),sessions=new Map();
+  const requests=[],events=[],objects=new Map(),sessions=new Map(),recoveryCodes=new Map(),passwords=new Map(users.map(u=>[u.id,password]));
   const authToken=(u,aal='aal1')=>{const h=Buffer.from(JSON.stringify({alg:'HS256',typ:'JWT'})).toString('base64url');const p=Buffer.from(JSON.stringify({sub:u.id,aud:'authenticated',role:'authenticated',aal,session_id:randomUUID(),exp:Math.floor(Date.now()/1000)+3600,iat:Math.floor(Date.now()/1000)})).toString('base64url');const token=h+'.'+p+'.'+createHmac('sha256','fixture-admin-only').update(h+'.'+p).digest('base64url');sessions.set(token,{u,aal});return {access_token:token,refresh_token:'refresh-'+u.id,token_type:'bearer',expires_in:3600,user:u};};
   const event=(id,actor,action)=>events.push({id:events.length+1,request_id:id,actor_id:actor,action,created_at:new Date().toISOString()});
   const body=async req=>{let s='';for await(const chunk of req)s+=chunk;try{return JSON.parse(s)}catch{return {}}};
@@ -18,7 +18,10 @@ export async function adminFixture(port){
   const deny=res=>json(res,403,{message:'Access denied',code:'42501'});
   const server=http.createServer(async(req,res)=>{try{
     const url=new URL(req.url,'http://127.0.0.1:'+port),token=(req.headers.authorization||'').replace(/^Bearer /,''),session=sessions.get(token),u=session?.u,ready=u?.id===admin&&session.aal==='aal2';
-    if(url.pathname==='/auth/v1/token'&&req.method==='POST'){const b=await body(req);const found=users.find(x=>x.email===b.email&&b.password===password);return found?json(res,200,authToken(found)):json(res,400,{error:'invalid_grant',message:'Invalid credentials'});}
+    if(url.pathname==='/auth/v1/token'&&req.method==='POST'){const b=await body(req);const found=users.find(x=>x.email===b.email&&b.password===passwords.get(x.id));return found?json(res,200,authToken(found)):json(res,400,{error:'invalid_grant',message:'Invalid credentials'});}
+    if(url.pathname==='/auth/v1/recover'&&req.method==='POST'){const b=await body(req);if(users.some(x=>x.email===b.email))recoveryCodes.set(b.email,'654321');return json(res,200,{});}
+    if(url.pathname==='/auth/v1/verify'&&req.method==='POST'){const b=await body(req),found=users.find(x=>x.email===b.email);if(!found||b.type!=='recovery'||!recoveryCodes.has(b.email)||recoveryCodes.get(b.email)!==b.token)return json(res,403,{code:'otp_expired',message:'Invalid or expired code'});recoveryCodes.delete(b.email);return json(res,200,authToken(found));}
+    if(url.pathname==='/auth/v1/user'&&req.method==='PUT'){const b=await body(req);if(!u||!b.password)return deny(res);passwords.set(u.id,b.password);return json(res,200,u);}
     if(url.pathname==='/auth/v1/user')return u?json(res,200,u):json(res,401,{message:'No session'});
     if(url.pathname==='/auth/v1/logout'){sessions.delete(token);res.statusCode=204;return res.end();}
     if(url.pathname==='/auth/v1/factors'&&req.method==='POST'){
@@ -47,5 +50,5 @@ export async function adminFixture(port){
     return json(res,404,{message:'Unknown fixture route'});
   }catch(error){console.error(error);return json(res,500,{message:'Fixture error'});}});
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve)});
-  return {server,image,requests,events,objects};
+  return {server,image,requests,events,objects,recoveryCodes,passwords};
 }

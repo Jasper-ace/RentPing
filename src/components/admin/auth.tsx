@@ -1,12 +1,13 @@
 'use client';
 import {useActionState} from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
 import {ArrowRight,KeyRound,ShieldCheck} from 'lucide-react';
 import {adminSignIn,enrollAdminMfa,verifyAdminMfa,adminSignOut} from '@/app/admin/actions';
 import type {ActionState} from '@/app/actions';
 
 function Result({state}:{state:ActionState}){return state.error?<div role="alert" className="form-result error">{state.error}</div>:null;}
-export function AdminLoginForm(){const [state,action,pending]=useActionState(adminSignIn,{});return <form action={action} className="form"><Result state={state}/><div className="field"><label htmlFor="email">Email address</label><input id="email" name="email" type="email" autoComplete="username" required maxLength={254} placeholder="you@example.com"/></div><div className="field"><label htmlFor="password">Password</label><input id="password" name="password" type="password" autoComplete="current-password" required maxLength={128}/></div><button className="button button-primary full" disabled={pending}>{pending?'Signing in…':'Sign in'}<ArrowRight size={16}/></button></form>;}
+export function AdminLoginForm(){const [state,action,pending]=useActionState(adminSignIn,{});return <form action={action} className="form"><Result state={state}/><div className="field"><label htmlFor="email">Email address</label><input id="email" name="email" type="email" autoComplete="username" required maxLength={254} placeholder="you@example.com"/></div><div className="field"><label htmlFor="password">Password</label><input id="password" name="password" type="password" autoComplete="current-password" required maxLength={128}/></div><Link href="/forgot-password" className="inline-link" style={{fontSize:12,textAlign:"right"}}>Forgot password?</Link><button className="button button-primary full" disabled={pending}>{pending?'Signing in…':'Sign in'}<ArrowRight size={16}/></button></form>;}
 export function AdminMfaForm({factorId}:{factorId?:string}){
   const [enrollment,enroll,enrolling]=useActionState(enrollAdminMfa,{});
   const [state,verify,verifying]=useActionState(verifyAdminMfa,{});

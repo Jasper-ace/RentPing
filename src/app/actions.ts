@@ -8,7 +8,7 @@ import { createClient } from '@/lib/supabase/server';
 import { authCookieOptions } from '@/lib/supabase/cookie-options';
 import { rememberActivePortal, clearActivePortal, discardPortalSession } from '@/lib/active-session';
 import { accountAccess, resolvePortalSignIn } from '@/lib/account-portal';
-import { canSignIntoPortal } from '@/lib/session-routing';
+import { accountPortal, canSignIntoPortal } from '@/lib/session-routing';
 import { siteUrl, supabaseConfigured, googleAuthConfigured, safeNext, isTenantDestination, portalLoginHref, AUTHENTICATION_FAILED_MESSAGE } from '@/lib/config';
 import { emailSchema,passwordSchema,workspaceSchema,propertySchema } from '@/lib/validation';
 import { requireUser, requireWorkspace } from '@/lib/workspace';
@@ -78,15 +78,38 @@ export async function forgotPassword(_state:ActionState,form:FormData):Promise<A
   if(!email.success) return {error:'Enter a valid email address.'};
   const db=await createClient();
   await db.auth.resetPasswordForEmail(email.data,{redirectTo:`${siteUrl()}/auth/callback?next=/reset-password`});
-  return {success:'If an account exists for this email, a reset link will be sent.'};
+  return {success:'If an account exists for this email, a password reset code will be sent.'};
+}
+export async function verifyRecoveryCode(_state:ActionState,form:FormData):Promise<ActionState> {
+  if(!supabaseConfigured()) return missing;
+  const parsed=z.object({email:emailSchema,token:z.string().trim().regex(/^\d{6}$/)}).safeParse({email:input(form,'email'),token:input(form,'code')});
+  if(!parsed.success) return {error:'Enter your email address and six-digit recovery code.'};
+  const db=await createClient();
+  // An email recovery OTP is single-use and verified by Supabase, independent of PKCE cookies.
+  const {data,error}=await db.auth.verifyOtp({...parsed.data,type:'recovery'});
+  if(error||!data.user||!data.session) return {error:'The recovery code is invalid or expired. Request a new code and try again.'};
+  await clearActivePortal();
+  const store=await cookies();
+  store.delete('rentping-auth-next');
+  store.delete('rentping-invite-next');
+  redirect('/reset-password');
 }
 export async function resetPassword(_state:ActionState,form:FormData):Promise<ActionState> {
   const password=passwordSchema.safeParse(input(form,'password'));
   if(!password.success) return {error:'Use at least 8 characters.'};
-  const {db}=await requireUser();
+  const {db,user}=await requireUser();
   const {error}=await db.auth.updateUser({password:password.data});
-  if(error) return {error:'Unable to reset password. Request a new reset link.'};
-  redirect('/dashboard');
+  if(error) return {error:'Unable to update your password. Choose a different password or request a new recovery code.'};
+  let destination='/login?notice=password-reset';
+  try{
+    const {roles,registered}=await accountAccess(db,user.id);
+    const portal=accountPortal(roles,registered);
+    if(portal)destination=portal==='admin'?'/admin/login?notice=password-reset':portalLoginHref(portal,undefined,'password-reset');
+  }catch{/* Generic sign-in is safe if routing information is unavailable. */}
+  // A recovery session must not skip the normal sign-in or admin MFA challenge.
+  try{await db.auth.signOut({scope:'global'});}catch{/* Always clear browser session below. */}
+  await discardPortalSession(db);
+  redirect(destination);
 }
 export async function logout(form?:FormData) { if(supabaseConfigured()){ const db=await createClient(); await db.auth.signOut(); } const next=safeNext(form ? input(form,'next') : null); await rememberInvitation('/dashboard'); await clearActivePortal(); redirect(portalLoginHref(isTenantDestination(next)?'tenant':'landlord',next)); }
 

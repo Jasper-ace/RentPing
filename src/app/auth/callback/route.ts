@@ -27,6 +27,7 @@ export async function GET(request:Request) {
       return response;
     }
   }
+  if(next==='/reset-password')return NextResponse.redirect(new URL('/forgot-password?notice=recovery-expired',siteUrl()));
   const fallback=new URL(portalLoginHref(isTenantDestination(next)?'tenant':'landlord',next,'callback'),siteUrl());
   return NextResponse.redirect(fallback);
 }

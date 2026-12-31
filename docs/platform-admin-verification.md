@@ -25,3 +25,6 @@ The privacy notice is a development draft. Use fictional documents during testin
 ## Tests
 
 Apply migrations in order on nonproduction projects. Run `npm run typecheck`, `npm run lint`, `npm test` and `npm run test:admin-verification`. The browser suite uses fictional fixtures and simulated Auth/MFA (no real ID uploads); validate a dedicated real admin's MFA enrollment after provisioning before allowing production reviews.
+## Password recovery
+
+For the hosted Supabase project, set the Reset password email template to the contents of `supabase/templates/password-recovery.html` (subject: Reset your RentPing password). This template contains a six-digit Auth recovery OTP rather than a one-time verification URL, so email link scanners and a different browser cannot consume or break the recovery link. Request a fresh code from /forgot-password, verify it at /recover-password, then choose a new password. Supabase verifies the code server-side and enforces expiry and one-time use; admin authentication still requires MFA.

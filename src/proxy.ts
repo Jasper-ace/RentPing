@@ -37,4 +37,4 @@ export async function proxy(request: NextRequest) {
   response.headers.set('Cache-Control','private, no-store');
   return response;
 }
-export const config = { matcher: ['/','/dashboard/:path*','/onboarding','/account/:path*','/invite/:path*','/login','/register','/reset-password','/tenant/:path*','/landlord/:path*','/admin/:path*','/marketplace/:path*'] };
+export const config = { matcher: ['/','/dashboard/:path*','/onboarding','/account/:path*','/invite/:path*','/login','/register','/reset-password','/recover-password','/forgot-password','/tenant/:path*','/landlord/:path*','/admin/:path*','/marketplace/:path*'] };
